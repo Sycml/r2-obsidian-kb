@@ -97,6 +97,7 @@ describe("HeaderBar", () => {
     expect(html).toContain("25%");
     expect(html).toContain('role="progressbar"');
     expect(html).toContain('aria-valuenow="25"');
+    expect(html).toContain('width:25.00%');
     expect(html).not.toContain("header-reading-section-btn");
   });
 
@@ -117,6 +118,7 @@ describe("HeaderBar", () => {
     expect(html).toContain("存储层设计");
     expect(html).toContain("64%");
     expect(html).toContain('aria-valuenow="64"');
+    expect(html).toContain('width:64.00%');
   });
 
   it("deduplicates section heading when it equals the note title", () => {

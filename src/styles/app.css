@@ -308,6 +308,8 @@ button {
 
 .header-reading-percent {
   flex-shrink: 0;
+  min-width: 42px;
+  text-align: center;
   font-size: 0.72rem;
   font-weight: 550;
   font-variant-numeric: tabular-nums;
@@ -322,19 +324,15 @@ button {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: -1px;
+  bottom: 0;
   height: 2px;
   pointer-events: none;
-  overflow: hidden;
 }
 
 .header-progress-fill {
-  width: 100%;
+  width: 0%;
   height: 100%;
   background: var(--accent);
-  transform-origin: left center;
-  will-change: transform;
-  transition: transform 0.08s linear;
 }
 
 @keyframes header-reading-in {
