@@ -1,5 +1,11 @@
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
+import {
+  DEFAULT_HEADER_HEIGHT,
+  findActiveHeading,
+  HEADING_ACTIVATION_OFFSET,
+  type HeadingPosition,
+} from "../lib/readingProgress";
 import type { TocItem } from "../types";
 
 interface TocPanelProps {
@@ -15,32 +21,57 @@ export function TocPanel({ items, mobileOpen, onCloseMobile }: TocPanelProps) {
     setActiveId(items[0]?.id || "");
     if (items.length === 0) return;
 
-    const elements = items
-      .map((item) => document.getElementById(item.id))
-      .filter((el): el is HTMLElement => el !== null);
+    let rafId: number | null = null;
 
-    if (elements.length === 0) return;
+    const updateActive = () => {
+      rafId = null;
+      const headerEl = document.querySelector<HTMLElement>(".header-bar");
+      const headerHeight = headerEl
+        ? headerEl.getBoundingClientRect().height
+        : DEFAULT_HEADER_HEIGHT;
+      const activationOffset =
+        (headerHeight > 0 ? headerHeight : DEFAULT_HEADER_HEIGHT) + HEADING_ACTIVATION_OFFSET;
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const visible = entries
-          .filter((entry) => entry.isIntersecting)
-          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-        if (visible.length > 0) {
-          setActiveId(visible[0].target.id);
-        }
-      },
-      {
-        rootMargin: "-68px 0px -70% 0px",
-        threshold: [0, 1],
+      const positions: HeadingPosition[] = [];
+      for (const item of items) {
+        const el = document.getElementById(item.id);
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 && rect.height === 0) continue;
+        positions.push({ item, top: rect.top });
       }
-    );
 
-    for (const el of elements) {
-      observer.observe(el);
+      const active = findActiveHeading(positions, activationOffset);
+      const nextId = active?.id || items[0]?.id || "";
+      setActiveId((prev) => (prev === nextId ? prev : nextId));
+    };
+
+    const scheduleUpdate = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(updateActive);
+    };
+
+    scheduleUpdate();
+    window.addEventListener("scroll", scheduleUpdate, { passive: true });
+    window.addEventListener("resize", scheduleUpdate, { passive: true });
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      const noteContainer = document.querySelector<HTMLElement>(".note-container");
+      if (noteContainer) {
+        resizeObserver = new ResizeObserver(scheduleUpdate);
+        resizeObserver.observe(noteContainer);
+      }
     }
 
-    return () => observer.disconnect();
+    return () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+      window.removeEventListener("scroll", scheduleUpdate);
+      window.removeEventListener("resize", scheduleUpdate);
+      resizeObserver?.disconnect();
+    };
   }, [items]);
 
   if (items.length === 0) return null;

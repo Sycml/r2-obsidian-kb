@@ -436,11 +436,16 @@ export function App() {
 
   const currentNoteReading = getNoteReadingSeconds(readingStats, activeNoteKey);
 
+  const noteReady = Boolean(activeNote && parsedNote && !activeNoteError);
+
   return (
     <div className="app-shell">
       <HeaderBar
         siteTitle={vault?.siteTitle || authStatus.siteTitle}
         currentNoteTitle={currentNoteTitle}
+        activeNoteKey={activeNoteKey}
+        noteReady={noteReady}
+        toc={parsedNote?.toc}
         hasToc={(parsedNote?.toc.length || 0) > 0}
         refreshing={refreshing}
         authMode={authStatus.authMode}
@@ -466,6 +471,17 @@ export function App() {
           }
           setPendingHeading(null);
           setActiveNoteKey(null);
+        }}
+        onScrollToHeading={(headingId) => {
+          const target = document.getElementById(headingId);
+          if (target) {
+            target.scrollIntoView({ behavior: "smooth", block: "start" });
+            if (window.history.replaceState) {
+              const url = new URL(window.location.href);
+              url.hash = encodeURIComponent(headingId);
+              window.history.replaceState(null, "", url.toString());
+            }
+          }
         }}
       />
 

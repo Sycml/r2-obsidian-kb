@@ -1,17 +1,29 @@
 import {
+  ChevronRight,
   ListTree,
   LogOut,
   Menu,
   PanelLeft,
   RefreshCw,
 } from "lucide-react";
-import type { AuthMode, ReadingSyncStatus } from "../types";
+import { useNoteReadingProgress } from "../hooks/useNoteReadingProgress";
+import {
+  getDistinctSectionHeading,
+  type NoteReadingProgressState,
+} from "../lib/readingProgress";
 import type { AccentPreference, ThemePreference } from "../lib/theme";
+import type { AuthMode, ReadingSyncStatus, TocItem } from "../types";
 import { AppearancePopover } from "./AppearancePopover";
+
+const EMPTY_TOC: TocItem[] = [];
 
 interface HeaderBarProps {
   siteTitle: string;
   currentNoteTitle: string;
+  activeNoteKey?: string | null;
+  noteReady?: boolean;
+  toc?: TocItem[];
+  readingState?: NoteReadingProgressState;
   hasToc: boolean;
   refreshing: boolean;
   authMode: AuthMode;
@@ -26,11 +38,17 @@ interface HeaderBarProps {
   onChangeAccent: (accent: AccentPreference) => void;
   onLogout?: () => void;
   onGoHome: () => void;
+  onScrollToTop?: () => void;
+  onScrollToHeading?: (headingId: string) => void;
 }
 
 export function HeaderBar({
   siteTitle,
   currentNoteTitle,
+  activeNoteKey,
+  noteReady = false,
+  toc,
+  readingState,
   hasToc,
   refreshing,
   authMode,
@@ -45,9 +63,44 @@ export function HeaderBar({
   onChangeAccent,
   onLogout,
   onGoHome,
+  onScrollToTop,
+  onScrollToHeading,
 }: HeaderBarProps) {
+  const trackedReading = useNoteReadingProgress({
+    enabled: Boolean(noteReady && currentNoteTitle && !readingState),
+    noteKey: activeNoteKey ?? null,
+    toc: toc ?? EMPTY_TOC,
+  });
+
+  const activeReading = readingState ?? trackedReading;
+  const showReadingTitle = Boolean(currentNoteTitle && activeReading.showHeaderTitle);
+  const sectionHeading = showReadingTitle
+    ? getDistinctSectionHeading(currentNoteTitle, activeReading.activeHeading)
+    : null;
+  const clampedProgress = Math.min(1, Math.max(0, activeReading.progress));
+  const progressPercent = Math.round(clampedProgress * 100);
+  const showProgressBar = Boolean(
+    currentNoteTitle && (readingState ? clampedProgress > 0 : noteReady && clampedProgress > 0)
+  );
+
+  const handleScrollToTop = () => {
+    if (onScrollToTop) {
+      onScrollToTop();
+      return;
+    }
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const handleScrollToHeading = (headingId: string) => {
+    if (onScrollToHeading) {
+      onScrollToHeading(headingId);
+      return;
+    }
+    document.getElementById(headingId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
   return (
-    <header className="header-bar">
+    <header className={`header-bar ${showReadingTitle ? "is-reading-title-visible" : ""}`}>
       <div className="header-left">
         <button
           type="button"
@@ -72,9 +125,44 @@ export function HeaderBar({
         </button>
 
         {currentNoteTitle && (
-          <span className="header-note-pill" title={currentNoteTitle}>
-            {currentNoteTitle}
-          </span>
+          <div
+            className={`header-reading-context ${showReadingTitle ? "is-visible" : ""}`}
+            aria-hidden={!showReadingTitle}
+          >
+            <span className="header-reading-divider" aria-hidden="true" />
+            <div className="header-reading-titles">
+              <button
+                type="button"
+                className={`header-reading-note-btn ${sectionHeading ? "has-section" : ""}`}
+                onClick={handleScrollToTop}
+                tabIndex={showReadingTitle ? 0 : -1}
+                title={`回到顶部：${currentNoteTitle}`}
+              >
+                {currentNoteTitle}
+              </button>
+
+              {sectionHeading && (
+                <>
+                  <ChevronRight size={13} className="header-reading-sep" aria-hidden="true" />
+                  <button
+                    type="button"
+                    className="header-reading-section-btn"
+                    onClick={() => handleScrollToHeading(sectionHeading.id)}
+                    tabIndex={showReadingTitle ? 0 : -1}
+                    title={`当前章节：${sectionHeading.text}`}
+                  >
+                    {sectionHeading.text}
+                  </button>
+                </>
+              )}
+            </div>
+
+            {progressPercent > 0 && (
+              <span className="header-reading-percent" aria-hidden="true">
+                {progressPercent}%
+              </span>
+            )}
+          </div>
         )}
       </div>
 
@@ -122,6 +210,22 @@ export function HeaderBar({
           </button>
         )}
       </div>
+
+      {showProgressBar && (
+        <div
+          className="header-progress-track"
+          role="progressbar"
+          aria-label="笔记阅读进度"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={progressPercent}
+        >
+          <div
+            className="header-progress-fill"
+            style={{ transform: `scaleX(${clampedProgress})` }}
+          />
+        </div>
+      )}
     </header>
   );
 }
