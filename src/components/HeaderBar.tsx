@@ -1,3 +1,4 @@
+import { useCallback, useRef } from "react";
 import {
   ChevronRight,
   ListTree,
@@ -16,6 +17,11 @@ import type { AuthMode, ReadingSyncStatus, TocItem } from "../types";
 import { AppearancePopover } from "./AppearancePopover";
 
 const EMPTY_TOC: TocItem[] = [];
+
+function formatProgressWidth(progress: number): string {
+  const clamped = Math.min(1, Math.max(0, progress));
+  return `${(clamped * 100).toFixed(2)}%`;
+}
 
 interface HeaderBarProps {
   siteTitle: string;
@@ -66,10 +72,31 @@ export function HeaderBar({
   onScrollToTop,
   onScrollToHeading,
 }: HeaderBarProps) {
+  const progressFillRef = useRef<HTMLDivElement | null>(null);
+  const latestProgressRef = useRef<number>(0);
+
+  const handleProgressUpdate = useCallback((progress: number) => {
+    latestProgressRef.current = progress;
+    if (progressFillRef.current) {
+      progressFillRef.current.style.width = formatProgressWidth(progress);
+    }
+  }, []);
+
+  const setProgressFillNode = useCallback(
+    (node: HTMLDivElement | null) => {
+      progressFillRef.current = node;
+      if (node && !readingState) {
+        node.style.width = formatProgressWidth(latestProgressRef.current);
+      }
+    },
+    [readingState]
+  );
+
   const trackedReading = useNoteReadingProgress({
     enabled: Boolean(noteReady && currentNoteTitle && !readingState),
     noteKey: activeNoteKey ?? null,
     toc: toc ?? EMPTY_TOC,
+    onProgressUpdate: handleProgressUpdate,
   });
 
   const activeReading = readingState ?? trackedReading;
@@ -221,8 +248,9 @@ export function HeaderBar({
           aria-valuenow={progressPercent}
         >
           <div
+            ref={setProgressFillNode}
             className="header-progress-fill"
-            style={{ transform: `scaleX(${clampedProgress})` }}
+            style={readingState ? { width: formatProgressWidth(clampedProgress) } : undefined}
           />
         </div>
       )}
