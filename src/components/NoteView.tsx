@@ -236,7 +236,9 @@ export function NoteView({
       )}
 
       <header className="note-header">
-        <h1 className="note-title">{displayTitle}</h1>
+        <h1 className="note-title" data-note-title="true">
+          {displayTitle}
+        </h1>
         <div className="note-meta-row">
           <span className="note-meta-item">
             <Clock size={13} />
