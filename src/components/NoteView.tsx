@@ -1,9 +1,10 @@
 import { useEffect, useState, type MouseEvent } from "react";
-import { BookOpen, Clock, FileWarning, Flame } from "lucide-react";
+import { BookOpen, Clock, FileWarning, Flame, Loader2 } from "lucide-react";
 import { formatDuration } from "../lib/readingStats";
 import type { NoteResponse, ParsedObsidianNote } from "../types";
 
 interface NoteViewProps {
+  activeNoteKey?: string | null;
   note: NoteResponse | null;
   parsed: ParsedObsidianNote | null;
   loading: boolean;
@@ -12,6 +13,7 @@ interface NoteViewProps {
   prevNote: { key: string; name: string } | null;
   nextNote: { key: string; name: string } | null;
   onNavigateNote: (key: string, headingId?: string) => void;
+  onRetry?: () => void;
   onOpenHeatmap: () => void;
   onOpenSidebar?: () => void;
 }
@@ -36,6 +38,7 @@ function getFileDisplayName(key: string): string {
 }
 
 export function NoteView({
+  activeNoteKey,
   note,
   parsed,
   loading,
@@ -44,6 +47,7 @@ export function NoteView({
   prevNote,
   nextNote,
   onNavigateNote,
+  onRetry,
   onOpenHeatmap,
   onOpenSidebar,
 }: NoteViewProps) {
@@ -101,11 +105,81 @@ export function NoteView({
     }
   };
 
-  if (loading && !note) {
+  const isWaitingForNewNote = Boolean(
+    activeNoteKey && !error && (!note || !parsed || note.key !== activeNoteKey)
+  );
+  const showLoadingPage = !error && ((loading && (!note || !parsed)) || isWaitingForNewNote);
+
+  if (showLoadingPage) {
+    const targetFolders = activeNoteKey ? activeNoteKey.split("/").slice(0, -1) : [];
+    const targetTitle = activeNoteKey ? getFileDisplayName(activeNoteKey) : null;
+
     return (
-      <div className="empty-state">
-        <p>正在从 Cloudflare R2 读取笔记...</p>
-      </div>
+      <section
+        className="note-container note-loading-page"
+        role="status"
+        aria-live="polite"
+        aria-busy="true"
+        aria-label={targetTitle ? `正在加载笔记：${targetTitle}` : "正在加载笔记"}
+      >
+        {targetFolders.length > 0 && (
+          <div className="breadcrumb" aria-label="笔记路径">
+            {targetFolders.map((folder, idx) => (
+              <span key={`${folder}-${idx}`}>
+                {idx > 0 && <span className="breadcrumb-sep"> / </span>}
+                {folder}
+              </span>
+            ))}
+          </div>
+        )}
+
+        <header className="note-header note-loading-header">
+          {targetTitle ? (
+            <h1 className="note-title">{targetTitle}</h1>
+          ) : (
+            <div className="skeleton-bar skeleton-title" aria-hidden="true" />
+          )}
+
+          <div className="note-loading-indicator">
+            <Loader2 size={15} className="spin" aria-hidden="true" />
+            <span>正在从 Cloudflare R2 读取笔记...</span>
+          </div>
+        </header>
+
+        <div className="note-skeleton" aria-hidden="true">
+          <div className="skeleton-card">
+            <div className="skeleton-pills">
+              <span className="skeleton-bar skeleton-pill" />
+              <span className="skeleton-bar skeleton-pill is-wide" />
+              <span className="skeleton-bar skeleton-pill" />
+            </div>
+            <div className="skeleton-meta-grid">
+              <span className="skeleton-bar skeleton-meta-item" />
+              <span className="skeleton-bar skeleton-meta-item is-short" />
+            </div>
+          </div>
+
+          <div className="skeleton-paragraph">
+            <div className="skeleton-bar skeleton-line is-full" />
+            <div className="skeleton-bar skeleton-line is-lg" />
+            <div className="skeleton-bar skeleton-line is-md" />
+          </div>
+
+          <div className="skeleton-bar skeleton-heading" />
+
+          <div className="skeleton-paragraph">
+            <div className="skeleton-bar skeleton-line is-full" />
+            <div className="skeleton-bar skeleton-line is-xl" />
+            <div className="skeleton-bar skeleton-line is-sm" />
+          </div>
+
+          <div className="skeleton-code-block">
+            <div className="skeleton-bar skeleton-line is-md" />
+            <div className="skeleton-bar skeleton-line is-lg" />
+            <div className="skeleton-bar skeleton-line is-sm" />
+          </div>
+        </div>
+      </section>
     );
   }
 
@@ -115,6 +189,11 @@ export function NoteView({
         <FileWarning size={36} color="var(--danger)" />
         <h2>笔记加载失败</h2>
         <p>{error}</p>
+        {onRetry && (
+          <button type="button" className="primary-btn empty-state-retry-btn" onClick={onRetry}>
+            重新加载
+          </button>
+        )}
       </div>
     );
   }
