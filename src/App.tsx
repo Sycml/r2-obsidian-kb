@@ -74,7 +74,7 @@ export function App() {
 
   const [note, setNote] = useState<NoteResponse | null>(null);
   const [noteLoading, setNoteLoading] = useState(false);
-  const [noteError, setNoteError] = useState<string | null>(null);
+  const [noteError, setNoteError] = useState<{ key: string | null; message: string } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
   const [desktopCollapsed, setDesktopCollapsed] = useState(false);
@@ -90,6 +90,8 @@ export function App() {
   const accentSaveTimerRef = useRef<number | null>(null);
   const accentSaveSeqRef = useRef<number>(0);
   const authenticatedRef = useRef<boolean>(false);
+  const noteLoadSeqRef = useRef<number>(0);
+  const noteAbortRef = useRef<AbortController | null>(null);
 
   accentPrefRef.current = accentPref;
   authenticatedRef.current = Boolean(authStatus?.authenticated);
@@ -104,12 +106,13 @@ export function App() {
     return () => mql.removeEventListener("change", listener);
   }, [themePref, accentPref]);
 
-  // Cleanup pending debounced accent sync timer on unmount
+  // Cleanup pending debounced accent sync timer and in-flight note requests on unmount
   useEffect(() => {
     return () => {
       if (accentSaveTimerRef.current !== null) {
         window.clearTimeout(accentSaveTimerRef.current);
       }
+      noteAbortRef.current?.abort();
     };
   }, []);
 
@@ -207,6 +210,7 @@ export function App() {
     try {
       const data = await fetchVaultTree();
       setVault(data);
+      setNoteError((prev) => (prev?.key === null ? null : prev));
       document.title = data.siteTitle || "我的知识库";
 
       const notes = flattenTreeNotes(data.tree);
@@ -215,7 +219,10 @@ export function App() {
       if (err instanceof ApiError && err.status === 401) {
         setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
       } else {
-        setNoteError(err instanceof Error ? err.message : "加载知识库目录失败");
+        setNoteError({
+          key: null,
+          message: err instanceof Error ? err.message : "加载知识库目录失败",
+        });
       }
     } finally {
       setRefreshing(false);
@@ -231,33 +238,57 @@ export function App() {
 
   // Load active note content from R2
   const loadNote = useCallback(async (key: string) => {
+    noteAbortRef.current?.abort();
+    const controller = new AbortController();
+    noteAbortRef.current = controller;
+    const seq = ++noteLoadSeqRef.current;
+
     setNoteLoading(true);
-    setNoteError(null);
+    setNoteError((prev) => (prev?.key === null ? prev : null));
     try {
-      const data = await fetchNoteContent(key);
+      const data = await fetchNoteContent(key, { signal: controller.signal });
+      if (seq !== noteLoadSeqRef.current) return;
       setNote(data);
     } catch (err) {
+      if (
+        seq !== noteLoadSeqRef.current ||
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === "AbortError")
+      ) {
+        return;
+      }
       if (err instanceof ApiError && err.status === 401) {
         setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
       } else {
-        setNoteError(err instanceof Error ? err.message : "无法读取该笔记");
+        setNoteError({
+          key,
+          message: err instanceof Error ? err.message : "无法读取该笔记",
+        });
       }
     } finally {
-      setNoteLoading(false);
+      if (seq === noteLoadSeqRef.current) {
+        setNoteLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     if (!authStatus?.authenticated) return;
     if (!activeNoteKey) {
+      noteAbortRef.current?.abort();
+      noteLoadSeqRef.current += 1;
       setNote(null);
-      setNoteError(null);
+      setNoteError((prev) => (prev?.key === null ? prev : null));
       setNoteLoading(false);
-      document.title = vault?.siteTitle || authStatus.siteTitle || "我的知识库";
       return;
     }
-    loadNote(activeNoteKey);
-  }, [authStatus?.authenticated, authStatus?.siteTitle, activeNoteKey, loadNote, vault?.siteTitle]);
+    void loadNote(activeNoteKey);
+  }, [authStatus?.authenticated, activeNoteKey, loadNote]);
+
+  useEffect(() => {
+    if (!authStatus?.authenticated || activeNoteKey) return;
+    document.title = vault?.siteTitle || authStatus.siteTitle || "我的知识库";
+  }, [authStatus?.authenticated, authStatus?.siteTitle, activeNoteKey, vault?.siteTitle]);
 
   // Sync browser Back/Forward buttons
   useEffect(() => {
@@ -265,15 +296,33 @@ export function App() {
       const { key, heading } = getNoteFromLocation();
       setActiveNoteKey(key);
       setPendingHeading(heading);
+      if (key) {
+        window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+      }
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
+  const activeNote = useMemo(
+    () => (note && activeNoteKey && note.key === activeNoteKey ? note : null),
+    [note, activeNoteKey]
+  );
+
+  const activeNoteError =
+    noteError && (noteError.key === null || noteError.key === activeNoteKey)
+      ? noteError.message
+      : null;
+
   const parsedNote = useMemo(() => {
-    if (!note || !vault) return null;
-    return renderObsidianNote(note.content, note.key, vault.files);
-  }, [note, vault]);
+    if (!activeNote || !vault) return null;
+    return renderObsidianNote(activeNote.content, activeNote.key, vault.files);
+  }, [activeNote, vault]);
+
+  const isNoteSwitchingOrPending = Boolean(
+    activeNoteKey && !activeNoteError && (!activeNote || !parsedNote)
+  );
+  const effectiveNoteLoading = noteLoading || isNoteSwitchingOrPending;
 
   // Real-time active reading duration tracker (persisted to R2 + localStorage cache)
   const {
@@ -284,13 +333,14 @@ export function App() {
   } = useReadingTracker({
     authenticated: Boolean(authStatus?.authenticated),
     activeNoteKey,
-    noteReady: Boolean(note && parsedNote && !noteError),
+    noteReady: Boolean(activeNote && parsedNote && !activeNoteError),
   });
 
   // Scroll to heading or top after note renders
   useEffect(() => {
-    if (!parsedNote || !note || note.key !== activeNoteKey) return;
-    const title = parsedNote.frontmatter.title || note.key.split("/").pop()?.replace(/\.md$/i, "");
+    if (!parsedNote || !activeNote || activeNote.key !== activeNoteKey) return;
+    const title =
+      parsedNote.frontmatter.title || activeNote.key.split("/").pop()?.replace(/\.md$/i, "");
     document.title = title ? `${title} · ${vault?.siteTitle || "知识库"}` : vault?.siteTitle || "知识库";
 
     if (pendingHeading) {
@@ -302,7 +352,7 @@ export function App() {
     } else {
       window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
     }
-  }, [parsedNote, note, activeNoteKey, pendingHeading, vault?.siteTitle]);
+  }, [parsedNote, activeNote, activeNoteKey, pendingHeading, vault?.siteTitle]);
 
   const navigateToNote = useCallback(
     (key: string, headingId?: string) => {
@@ -312,6 +362,10 @@ export function App() {
       window.history.pushState(null, "", url.toString());
 
       if (key === activeNoteKey) {
+        if (activeNoteError) {
+          void loadNote(key);
+          return;
+        }
         if (headingId) {
           document.getElementById(headingId)?.scrollIntoView({ behavior: "smooth", block: "start" });
         } else {
@@ -321,8 +375,9 @@ export function App() {
       }
       setPendingHeading(headingId || null);
       setActiveNoteKey(key);
+      window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
     },
-    [activeNoteKey]
+    [activeNoteKey, activeNoteError, loadNote]
   );
 
   const handleToggleSidebar = () => {
@@ -345,9 +400,12 @@ export function App() {
 
   const handleLogout = async () => {
     if (authStatus?.authMode !== "password") return;
+    noteAbortRef.current?.abort();
+    noteLoadSeqRef.current += 1;
     await logoutSession();
     setVault(null);
     setNote(null);
+    setNoteError(null);
     setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
   };
 
@@ -440,14 +498,16 @@ export function App() {
 
         <main className="main-content">
           <NoteView
-            note={note}
+            activeNoteKey={activeNoteKey}
+            note={activeNote}
             parsed={parsedNote}
-            loading={noteLoading}
-            error={noteError}
+            loading={effectiveNoteLoading}
+            error={activeNoteError}
             noteReadingSeconds={currentNoteReading.totalSeconds}
             prevNote={prevNote}
             nextNote={nextNote}
             onNavigateNote={navigateToNote}
+            onRetry={activeNoteKey ? () => void loadNote(activeNoteKey) : undefined}
             onOpenHeatmap={() => setHeatmapOpen(true)}
             onOpenSidebar={() => {
               if (window.innerWidth <= 820) {

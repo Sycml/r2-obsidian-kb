@@ -65,8 +65,13 @@ export function fetchVaultTree(): Promise<VaultTreeResponse> {
   return requestJson<VaultTreeResponse>("/api/tree");
 }
 
-export function fetchNoteContent(key: string): Promise<NoteResponse> {
-  return requestJson<NoteResponse>(`/api/note?key=${encodeURIComponent(key)}`);
+export function fetchNoteContent(
+  key: string,
+  options?: { signal?: AbortSignal }
+): Promise<NoteResponse> {
+  return requestJson<NoteResponse>(`/api/note?key=${encodeURIComponent(key)}`, {
+    signal: options?.signal,
+  });
 }
 
 export function buildAssetUrl(key: string): string {
