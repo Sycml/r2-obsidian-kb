@@ -180,5 +180,64 @@ updated: 2026-11-25
     );
     expect(parsed.html).toContain('class="obs-wikilink is-unresolved"');
   });
+
+  it("renders HTML links, wikilinks, and embeds as in-app preview jumps and sandboxed cards", () => {
+    const vaultFiles: VaultFileEntry[] = [
+      ...mockFiles,
+      {
+        key: "附件/demo.html",
+        name: "demo.html",
+        basename: "demo",
+        ext: "html",
+        size: 4096,
+        etag: "html-1",
+        uploaded: "2026-12-01T00:00:00Z",
+        isNote: false,
+      },
+      {
+        key: "附件/legacy.htm",
+        name: "legacy.htm",
+        basename: "legacy",
+        ext: "htm",
+        size: 1024,
+        etag: "html-2",
+        uploaded: "2026-12-01T00:00:00Z",
+        isNote: false,
+      },
+    ];
+
+    const md = [
+      "[打开交互演示](../附件/demo.html)",
+      "[[demo.html|波形演示]]",
+      "[[legacy.htm]]",
+      "![[demo.html|560]]",
+      "![[demo.html|自定义预览标题]]",
+    ].join("\n\n");
+
+    const parsed = renderObsidianNote(md, "技术/Cloudflare R2.md", vaultFiles);
+
+    expect(parsed.html).toContain('data-html-key="附件/demo.html"');
+    expect(parsed.html).toContain('data-html-key="附件/legacy.htm"');
+    expect(parsed.html).toContain('class="obs-wikilink obs-html-link"');
+    expect(parsed.html).toContain("preview=%E9%99%84%E4%BB%B6%2Fdemo.html");
+    expect(parsed.html).toContain("note=%E6%8A%80%E6%9C%AF%2FCloudflare+R2.md");
+    expect(parsed.html).toContain('class="obs-embed obs-embed-html"');
+    expect(parsed.html).toContain("全屏预览");
+    expect(parsed.html).toContain("自定义预览标题");
+    expect(parsed.html).toContain("height:560px");
+    expect(parsed.html).toContain(
+      'sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"'
+    );
+  });
+
+  it("strips dangerous sandbox tokens like allow-same-origin from raw iframes", () => {
+    const md =
+      '<iframe src="/api/asset?key=demo.html" sandbox="allow-scripts allow-same-origin allow-top-navigation"></iframe>';
+    const parsed = renderObsidianNote(md, "欢迎使用.md", mockFiles);
+
+    expect(parsed.html).toContain('sandbox="allow-scripts"');
+    expect(parsed.html).not.toContain("allow-same-origin");
+    expect(parsed.html).not.toContain("allow-top-navigation");
+  });
 });
 

@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>R2 知识库 HTML 交互演示</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 28px 20px;
+        background: #faf9f6;
+        color: #1f2328;
+      }
+      .card {
+        max-width: 680px;
+        margin: 0 auto;
+        background: #ffffff;
+        border: 1px solid #e6e3da;
+        border-radius: 14px;
+        padding: 22px;
+        box-shadow: 0 8px 24px rgba(15, 18, 24, 0.06);
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 1.35rem;
+      }
+      p {
+        margin: 0 0 18px;
+        color: #57606a;
+        line-height: 1.6;
+        font-size: 0.92rem;
+      }
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 14px;
+        margin-bottom: 18px;
+      }
+      label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 0.88rem;
+        font-weight: 500;
+      }
+      button {
+        border: 1px solid #6b4eff;
+        background: #6b4eff;
+        color: #ffffff;
+        padding: 6px 14px;
+        border-radius: 8px;
+        font-size: 0.86rem;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #5638eb;
+      }
+      canvas {
+        width: 100%;
+        height: 220px;
+        display: block;
+        border-radius: 10px;
+        background: #f5f3ee;
+        border: 1px solid #e6e3da;
+      }
+      .status {
+        margin-top: 12px;
+        font-size: 0.8rem;
+        color: #7d8590;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <h1>R2 知识库交互式 HTML 预览示例</h1>
+      <p>
+        这是一个运行在独立沙箱（<code>sandbox allow-scripts</code>）中的单文件交互页面。拖动滑块可以实时改变波形频率与振幅，同时验证页面无法访问宿主站点 Cookie。
+      </p>
+
+      <div class="controls">
+        <label>
+          频率
+          <input id="freq" type="range" min="1" max="10" step="0.5" value="3" />
+          <span id="freqVal">3.0</span>
+        </label>
+        <label>
+          振幅
+          <input id="amp" type="range" min="15" max="85" step="1" value="52" />
+          <span id="ampVal">52</span>
+        </label>
+        <button id="toggleBtn" type="button">暂停动画</button>
+      </div>
+
+      <canvas id="wave" width="640" height="220"></canvas>
+      <div class="status" id="sandboxStatus"></div>
+    </main>
+
+    <script>
+      const canvas = document.getElementById("wave");
+      const ctx = canvas.getContext("2d");
+      const freqInput = document.getElementById("freq");
+      const ampInput = document.getElementById("amp");
+      const freqVal = document.getElementById("freqVal");
+      const ampVal = document.getElementById("ampVal");
+      const toggleBtn = document.getElementById("toggleBtn");
+      const statusEl = document.getElementById("sandboxStatus");
+
+      let phase = 0;
+      let running = true;
+
+      function render() {
+        const freq = parseFloat(freqInput.value);
+        const amp = parseFloat(ampInput.value);
+        freqVal.textContent = freq.toFixed(1);
+        ampVal.textContent = String(amp);
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        ctx.strokeStyle = "rgba(107, 78, 255, 0.14)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, canvas.height / 2);
+        ctx.lineTo(canvas.width, canvas.height / 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = "#6b4eff";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        for (let x = 0; x <= canvas.width; x++) {
+          const y =
+            canvas.height / 2 +
+            Math.sin((x / canvas.width) * Math.PI * 2 * freq + phase) * amp;
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+
+        if (running) {
+          phase += 0.04;
+          requestAnimationFrame(render);
+        }
+      }
+
+      toggleBtn.addEventListener("click", () => {
+        running = !running;
+        toggleBtn.textContent = running ? "暂停动画" : "继续动画";
+        if (running) requestAnimationFrame(render);
+      });
+
+      freqInput.addEventListener("input", () => {
+        if (!running) render();
+      });
+      ampInput.addEventListener("input", () => {
+        if (!running) render();
+      });
+
+      statusEl.textContent = `origin: ${window.origin} | isolated: ${window.origin === "null" ? "yes" : "no"}`;
+      requestAnimationFrame(render);
+    </script>
+  </body>
+</html>

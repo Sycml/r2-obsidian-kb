@@ -5,6 +5,8 @@ const IGNORED_NAMES = new Set([".obsidian", ".trash", ".git", ".DS_Store", "Thum
 const EXTENSION_MIME: Record<string, string> = {
   md: "text/markdown; charset=utf-8",
   txt: "text/plain; charset=utf-8",
+  html: "text/html; charset=utf-8",
+  htm: "text/html; charset=utf-8",
   png: "image/png",
   jpg: "image/jpeg",
   jpeg: "image/jpeg",
@@ -186,6 +188,9 @@ export async function listVaultFromR2(
 
 export function inferContentType(relativeKey: string, r2ContentType?: string): string {
   if (r2ContentType && r2ContentType !== "application/octet-stream") {
+    if (/^text\/html\s*$/i.test(r2ContentType)) {
+      return "text/html; charset=utf-8";
+    }
     return r2ContentType;
   }
   const lastDot = relativeKey.lastIndexOf(".");

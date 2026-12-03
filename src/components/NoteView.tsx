@@ -13,6 +13,7 @@ interface NoteViewProps {
   prevNote: { key: string; name: string } | null;
   nextNote: { key: string; name: string } | null;
   onNavigateNote: (key: string, headingId?: string) => void;
+  onOpenHtmlPreview?: (htmlKey: string) => void;
   onRetry?: () => void;
   onOpenHeatmap: () => void;
   onOpenSidebar?: () => void;
@@ -47,6 +48,7 @@ export function NoteView({
   prevNote,
   nextNote,
   onNavigateNote,
+  onOpenHtmlPreview,
   onRetry,
   onOpenHeatmap,
   onOpenSidebar,
@@ -98,7 +100,19 @@ export function NoteView({
       return;
     }
 
-    // 3. Image click-to-zoom lightbox
+    // 3. In-app HTML preview link navigation
+    const htmlLink = target.closest<HTMLAnchorElement>("a[data-html-key]");
+    if (htmlLink) {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const targetHtmlKey = htmlLink.dataset.htmlKey;
+      if (targetHtmlKey && onOpenHtmlPreview) {
+        e.preventDefault();
+        onOpenHtmlPreview(targetHtmlKey);
+      }
+      return;
+    }
+
+    // 4. Image click-to-zoom lightbox
     const imgEl = target.closest<HTMLImageElement>("img[data-lightbox-src]");
     if (imgEl && imgEl.dataset.lightboxSrc) {
       setLightboxSrc(imgEl.dataset.lightboxSrc);
