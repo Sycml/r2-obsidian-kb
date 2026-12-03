@@ -41,3 +41,14 @@ export async function fetchNote(bucket: R2Bucket, key: string) {
 ## 嵌入笔记卡片
 
 ![[Cloudflare R2 架构说明]]
+
+## HTML 预览跳转与内嵌演示
+
+支持在笔记中通过标准链接或双链跳转到应用内 HTML 预览页：
+
+- 标准链接：[打开波形交互演示](../附件/r2-interactive-demo.html)
+- Obsidian 双链：[[r2-interactive-demo.html|交互式波形演示]]
+
+也可以直接内嵌并在卡片顶部一键进入全屏预览：
+
+![[r2-interactive-demo.html|440]]

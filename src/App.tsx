@@ -9,6 +9,7 @@ import {
   saveUserPreferences,
 } from "./api/client";
 import { HeaderBar } from "./components/HeaderBar";
+import { HtmlPreviewView } from "./components/HtmlPreviewView";
 import { LoginScreen } from "./components/LoginScreen";
 import { NoteView } from "./components/NoteView";
 import { ReadingHeatmapModal } from "./components/ReadingHeatmapModal";
@@ -47,9 +48,14 @@ function flattenTreeNotes(nodes: TreeNode[]): Array<{ key: string; name: string 
   return result;
 }
 
-function getNoteFromLocation(): { key: string | null; heading: string | null } {
+function getLocationState(): {
+  key: string | null;
+  heading: string | null;
+  htmlKey: string | null;
+} {
   const params = new URLSearchParams(window.location.search);
   const key = params.get("note");
+  const htmlKey = params.get("preview");
   const rawHash = window.location.hash.replace(/^#/, "");
   let heading: string | null = null;
   if (rawHash) {
@@ -59,7 +65,7 @@ function getNoteFromLocation(): { key: string | null; heading: string | null } {
       heading = rawHash;
     }
   }
-  return { key, heading };
+  return { key, heading, htmlKey };
 }
 
 export function App() {
@@ -67,10 +73,12 @@ export function App() {
   const [authLoading, setAuthLoading] = useState(true);
 
   const [vault, setVault] = useState<VaultTreeResponse | null>(null);
-  const [activeNoteKey, setActiveNoteKey] = useState<string | null>(() => getNoteFromLocation().key);
+  const [activeNoteKey, setActiveNoteKey] = useState<string | null>(() => getLocationState().key);
+  const [activeHtmlKey, setActiveHtmlKey] = useState<string | null>(() => getLocationState().htmlKey);
   const [pendingHeading, setPendingHeading] = useState<string | null>(
-    () => getNoteFromLocation().heading
+    () => getLocationState().heading
   );
+  const [htmlReloadSeq, setHtmlReloadSeq] = useState(0);
 
   const [note, setNote] = useState<NoteResponse | null>(null);
   const [noteLoading, setNoteLoading] = useState(false);
@@ -92,9 +100,13 @@ export function App() {
   const authenticatedRef = useRef<boolean>(false);
   const noteLoadSeqRef = useRef<number>(0);
   const noteAbortRef = useRef<AbortController | null>(null);
+  const activeHtmlKeyRef = useRef<string | null>(activeHtmlKey);
+  const savedNoteScrollRef = useRef<{ noteKey: string; y: number } | null>(null);
+  const pendingRestoreScrollRef = useRef<{ noteKey: string; y: number } | null>(null);
 
   accentPrefRef.current = accentPref;
   authenticatedRef.current = Boolean(authStatus?.authenticated);
+  activeHtmlKeyRef.current = activeHtmlKey;
 
   // Sync theme preference, accent color & system theme listener
   useEffect(() => {
@@ -286,17 +298,25 @@ export function App() {
   }, [authStatus?.authenticated, activeNoteKey, loadNote]);
 
   useEffect(() => {
-    if (!authStatus?.authenticated || activeNoteKey) return;
+    if (!authStatus?.authenticated || activeNoteKey || activeHtmlKey) return;
     document.title = vault?.siteTitle || authStatus.siteTitle || "我的知识库";
-  }, [authStatus?.authenticated, authStatus?.siteTitle, activeNoteKey, vault?.siteTitle]);
+  }, [authStatus?.authenticated, authStatus?.siteTitle, activeNoteKey, activeHtmlKey, vault?.siteTitle]);
 
   // Sync browser Back/Forward buttons
   useEffect(() => {
     const onPopState = () => {
-      const { key, heading } = getNoteFromLocation();
+      const wasPreviewing = Boolean(activeHtmlKeyRef.current);
+      const { key, heading, htmlKey } = getLocationState();
+      if (wasPreviewing && !htmlKey && key && !heading && savedNoteScrollRef.current?.noteKey === key) {
+        pendingRestoreScrollRef.current = savedNoteScrollRef.current;
+        savedNoteScrollRef.current = null;
+      } else if (!htmlKey) {
+        pendingRestoreScrollRef.current = null;
+      }
       setActiveNoteKey(key);
+      setActiveHtmlKey(htmlKey);
       setPendingHeading(heading);
-      if (key) {
+      if (htmlKey || (key && !pendingRestoreScrollRef.current)) {
         window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
       }
     };
@@ -308,6 +328,11 @@ export function App() {
     () => (note && activeNoteKey && note.key === activeNoteKey ? note : null),
     [note, activeNoteKey]
   );
+
+  const activeHtmlFile = useMemo(() => {
+    if (!activeHtmlKey || !vault) return null;
+    return vault.files.find((f) => f.key === activeHtmlKey) ?? null;
+  }, [activeHtmlKey, vault]);
 
   const activeNoteError =
     noteError && (noteError.key === null || noteError.key === activeNoteKey)
@@ -333,15 +358,32 @@ export function App() {
   } = useReadingTracker({
     authenticated: Boolean(authStatus?.authenticated),
     activeNoteKey,
-    noteReady: Boolean(activeNote && parsedNote && !activeNoteError),
+    noteReady: Boolean(activeNote && parsedNote && !activeNoteError && !activeHtmlKey),
   });
 
-  // Scroll to heading or top after note renders
+  // Update document title while previewing an HTML file
   useEffect(() => {
+    if (!authStatus?.authenticated || !activeHtmlKey) return;
+    const htmlName = activeHtmlFile?.name || activeHtmlKey.split("/").pop() || activeHtmlKey;
+    document.title = `${htmlName} · HTML 预览 · ${vault?.siteTitle || authStatus.siteTitle || "知识库"}`;
+  }, [authStatus?.authenticated, authStatus?.siteTitle, activeHtmlKey, activeHtmlFile?.name, vault?.siteTitle]);
+
+  // Scroll to heading, restore scroll position, or reset to top after note renders
+  useEffect(() => {
+    if (activeHtmlKey) return;
     if (!parsedNote || !activeNote || activeNote.key !== activeNoteKey) return;
     const title =
       parsedNote.frontmatter.title || activeNote.key.split("/").pop()?.replace(/\.md$/i, "");
     document.title = title ? `${title} · ${vault?.siteTitle || "知识库"}` : vault?.siteTitle || "知识库";
+
+    if (pendingRestoreScrollRef.current?.noteKey === activeNoteKey) {
+      const targetY = pendingRestoreScrollRef.current.y;
+      pendingRestoreScrollRef.current = null;
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: targetY, behavior: "instant" as ScrollBehavior });
+      });
+      return;
+    }
 
     if (pendingHeading) {
       const targetId = pendingHeading;
@@ -352,14 +394,20 @@ export function App() {
     } else {
       window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
     }
-  }, [parsedNote, activeNote, activeNoteKey, pendingHeading, vault?.siteTitle]);
+  }, [activeHtmlKey, parsedNote, activeNote, activeNoteKey, pendingHeading, vault?.siteTitle]);
 
   const navigateToNote = useCallback(
     (key: string, headingId?: string) => {
       const url = new URL(window.location.href);
       url.searchParams.set("note", key);
+      url.searchParams.delete("preview");
       url.hash = headingId ? encodeURIComponent(headingId) : "";
       window.history.pushState(null, "", url.toString());
+
+      const wasPreviewing = Boolean(activeHtmlKeyRef.current);
+      savedNoteScrollRef.current = null;
+      pendingRestoreScrollRef.current = null;
+      setActiveHtmlKey(null);
 
       if (key === activeNoteKey) {
         if (activeNoteError) {
@@ -367,9 +415,16 @@ export function App() {
           return;
         }
         if (headingId) {
-          document.getElementById(headingId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+          if (wasPreviewing) {
+            setPendingHeading(headingId);
+          } else {
+            document.getElementById(headingId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+          }
         } else {
-          window.scrollTo({ top: 0, behavior: "smooth" });
+          window.scrollTo({
+            top: 0,
+            behavior: wasPreviewing ? ("instant" as ScrollBehavior) : "smooth",
+          });
         }
         return;
       }
@@ -379,6 +434,52 @@ export function App() {
     },
     [activeNoteKey, activeNoteError, loadNote]
   );
+
+  const navigateToHtmlPreview = useCallback(
+    (htmlKey: string) => {
+      if (activeNoteKey && !activeHtmlKeyRef.current) {
+        savedNoteScrollRef.current = { noteKey: activeNoteKey, y: window.scrollY };
+      }
+
+      const url = new URL(window.location.href);
+      if (activeNoteKey) {
+        url.searchParams.set("note", activeNoteKey);
+      } else {
+        url.searchParams.delete("note");
+      }
+      url.searchParams.set("preview", htmlKey);
+      url.hash = "";
+      window.history.pushState(null, "", url.toString());
+
+      setMobileSidebarOpen(false);
+      setMobileTocOpen(false);
+      setPendingHeading(null);
+      setActiveHtmlKey(htmlKey);
+      window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+    },
+    [activeNoteKey]
+  );
+
+  const handleExitHtmlPreview = useCallback(() => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("preview");
+    if (activeNoteKey) {
+      url.searchParams.set("note", activeNoteKey);
+    } else {
+      url.searchParams.delete("note");
+    }
+    url.hash = "";
+    window.history.pushState(null, "", url.toString());
+
+    if (activeNoteKey && savedNoteScrollRef.current?.noteKey === activeNoteKey) {
+      pendingRestoreScrollRef.current = savedNoteScrollRef.current;
+      savedNoteScrollRef.current = null;
+    } else {
+      pendingRestoreScrollRef.current = null;
+    }
+
+    setActiveHtmlKey(null);
+  }, [activeNoteKey]);
 
   const handleToggleSidebar = () => {
     if (window.innerWidth <= 820) {
@@ -390,6 +491,9 @@ export function App() {
   };
 
   const handleRefresh = async () => {
+    if (activeHtmlKey) {
+      setHtmlReloadSeq((v) => v + 1);
+    }
     await Promise.all([
       loadVault(),
       activeNoteKey ? loadNote(activeNoteKey) : Promise.resolve(),
@@ -437,16 +541,17 @@ export function App() {
   const currentNoteReading = getNoteReadingSeconds(readingStats, activeNoteKey);
 
   const noteReady = Boolean(activeNote && parsedNote && !activeNoteError);
+  const isHtmlPreviewActive = Boolean(activeHtmlKey);
 
   return (
     <div className="app-shell">
       <HeaderBar
         siteTitle={vault?.siteTitle || authStatus.siteTitle}
-        currentNoteTitle={currentNoteTitle}
-        activeNoteKey={activeNoteKey}
-        noteReady={noteReady}
-        toc={parsedNote?.toc}
-        hasToc={(parsedNote?.toc.length || 0) > 0}
+        currentNoteTitle={isHtmlPreviewActive ? "" : currentNoteTitle}
+        activeNoteKey={isHtmlPreviewActive ? null : activeNoteKey}
+        noteReady={Boolean(!isHtmlPreviewActive && noteReady)}
+        toc={isHtmlPreviewActive ? undefined : parsedNote?.toc}
+        hasToc={!isHtmlPreviewActive && (parsedNote?.toc.length || 0) > 0}
         refreshing={refreshing}
         authMode={authStatus.authMode}
         themePref={themePref}
@@ -464,12 +569,16 @@ export function App() {
         onLogout={authStatus.authMode === "password" ? handleLogout : undefined}
         onGoHome={() => {
           const url = new URL(window.location.href);
-          if (url.searchParams.has("note") || url.hash) {
+          if (url.searchParams.has("note") || url.searchParams.has("preview") || url.hash) {
             url.searchParams.delete("note");
+            url.searchParams.delete("preview");
             url.hash = "";
             window.history.pushState(null, "", url.toString());
           }
+          savedNoteScrollRef.current = null;
+          pendingRestoreScrollRef.current = null;
           setPendingHeading(null);
+          setActiveHtmlKey(null);
           setActiveNoteKey(null);
         }}
         onScrollToHeading={(headingId) => {
@@ -512,35 +621,51 @@ export function App() {
           }}
         />
 
-        <main className="main-content">
-          <NoteView
-            activeNoteKey={activeNoteKey}
-            note={activeNote}
-            parsed={parsedNote}
-            loading={effectiveNoteLoading}
-            error={activeNoteError}
-            noteReadingSeconds={currentNoteReading.totalSeconds}
-            prevNote={prevNote}
-            nextNote={nextNote}
-            onNavigateNote={navigateToNote}
-            onRetry={activeNoteKey ? () => void loadNote(activeNoteKey) : undefined}
-            onOpenHeatmap={() => setHeatmapOpen(true)}
-            onOpenSidebar={() => {
-              if (window.innerWidth <= 820) {
-                setMobileSidebarOpen(true);
-                setMobileTocOpen(false);
-              } else {
-                setDesktopCollapsed(false);
-              }
-            }}
-          />
+        <main className={`main-content ${isHtmlPreviewActive ? "is-html-preview" : ""}`}>
+          {activeHtmlKey ? (
+            <HtmlPreviewView
+              htmlKey={activeHtmlKey}
+              fileEntry={activeHtmlFile}
+              vaultLoaded={Boolean(vault)}
+              sourceNoteKey={activeNoteKey}
+              reloadSeq={htmlReloadSeq}
+              onBack={handleExitHtmlPreview}
+              onReload={() => setHtmlReloadSeq((v) => v + 1)}
+              onRefreshVault={() => void handleRefresh()}
+            />
+          ) : (
+            <NoteView
+              activeNoteKey={activeNoteKey}
+              note={activeNote}
+              parsed={parsedNote}
+              loading={effectiveNoteLoading}
+              error={activeNoteError}
+              noteReadingSeconds={currentNoteReading.totalSeconds}
+              prevNote={prevNote}
+              nextNote={nextNote}
+              onNavigateNote={navigateToNote}
+              onOpenHtmlPreview={navigateToHtmlPreview}
+              onRetry={activeNoteKey ? () => void loadNote(activeNoteKey) : undefined}
+              onOpenHeatmap={() => setHeatmapOpen(true)}
+              onOpenSidebar={() => {
+                if (window.innerWidth <= 820) {
+                  setMobileSidebarOpen(true);
+                  setMobileTocOpen(false);
+                } else {
+                  setDesktopCollapsed(false);
+                }
+              }}
+            />
+          )}
         </main>
 
-        <TocPanel
-          items={parsedNote?.toc || []}
-          mobileOpen={mobileTocOpen}
-          onCloseMobile={() => setMobileTocOpen(false)}
-        />
+        {!isHtmlPreviewActive && (
+          <TocPanel
+            items={parsedNote?.toc || []}
+            mobileOpen={mobileTocOpen}
+            onCloseMobile={() => setMobileTocOpen(false)}
+          />
+        )}
       </div>
 
       <ReadingHeatmapModal

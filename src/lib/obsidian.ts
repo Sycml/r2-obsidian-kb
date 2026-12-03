@@ -12,6 +12,30 @@ import type {
 const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif", "svg"]);
 const AUDIO_EXTENSIONS = new Set(["mp3", "wav", "ogg", "m4a"]);
 const VIDEO_EXTENSIONS = new Set(["mp4", "webm"]);
+const HTML_EXTENSIONS = new Set(["html", "htm"]);
+
+const ALLOWED_HTML_SANDBOX_TOKENS = new Set([
+  "allow-scripts",
+  "allow-forms",
+  "allow-popups",
+  "allow-popups-to-escape-sandbox",
+  "allow-downloads",
+]);
+
+export const HTML_IFRAME_SANDBOX = Array.from(ALLOWED_HTML_SANDBOX_TOKENS).join(" ");
+
+export function isHtmlExtension(ext: string): boolean {
+  return HTML_EXTENSIONS.has(ext.toLowerCase());
+}
+
+export function buildHtmlPreviewHref(htmlKey: string, currentNoteKey?: string | null): string {
+  const params = new URLSearchParams();
+  if (currentNoteKey) {
+    params.set("note", currentNoteKey);
+  }
+  params.set("preview", htmlKey);
+  return `?${params.toString()}`;
+}
 
 const CALLOUT_ALIASES: Record<string, { kind: string; label: string }> = {
   note: { kind: "note", label: "Note" },
@@ -49,10 +73,17 @@ function ensurePurifyHooks() {
   if (purifyHookInstalled) return;
   purifyHookInstalled = true;
   DOMPurify.addHook("uponSanitizeAttribute", (node, data) => {
-    if (node.tagName === "IFRAME" && data.attrName === "src") {
+    if (node.tagName !== "IFRAME") return;
+    if (data.attrName === "src") {
       if (!data.attrValue.startsWith("/api/asset?")) {
         data.keepAttr = false;
       }
+    } else if (data.attrName === "sandbox") {
+      const safeTokens = data.attrValue
+        .split(/\s+/)
+        .map((token) => token.trim().toLowerCase())
+        .filter((token) => ALLOWED_HTML_SANDBOX_TOKENS.has(token));
+      data.attrValue = Array.from(new Set(safeTokens)).join(" ");
     }
   });
 }
@@ -313,6 +344,20 @@ function parseEmbedWidth(aliasPart?: string): { alt?: string; width?: number } {
   return { alt: trimmed };
 }
 
+function parseHtmlEmbedOptions(aliasPart?: string): { title?: string; height?: number } {
+  if (!aliasPart) return {};
+  const trimmed = aliasPart.trim();
+  if (!trimmed) return {};
+  const heightMatch = trimmed.match(/^(?:\d+x)?(\d+)$/i);
+  if (heightMatch) {
+    const parsed = Number.parseInt(heightMatch[1], 10);
+    if (Number.isFinite(parsed)) {
+      return { height: Math.min(1200, Math.max(240, parsed)) };
+    }
+  }
+  return { title: trimmed };
+}
+
 function transformTextSegment(
   segment: string,
   currentNoteKey: string,
@@ -340,6 +385,14 @@ function transformTextSegment(
 
     if (resolved.ext === "pdf") {
       return `<div class="obs-embed obs-embed-pdf"><div class="obs-embed-pdf-bar"><span>PDF：${escapeHtml(resolved.name)}</span><a href="${escapeAttr(assetUrl)}" target="_blank" rel="noopener noreferrer">新标签页打开</a></div><iframe src="${escapeAttr(assetUrl)}" title="${escapeAttr(resolved.name)}" loading="lazy"></iframe></div>`;
+    }
+
+    if (isHtmlExtension(resolved.ext)) {
+      const { title, height } = parseHtmlEmbedOptions(aliasPart);
+      const displayTitle = title || resolved.name;
+      const previewHref = buildHtmlPreviewHref(resolved.key, currentNoteKey);
+      const heightStyle = height ? ` style="height:${height}px"` : "";
+      return `<div class="obs-embed obs-embed-html"><div class="obs-embed-html-bar"><div class="obs-embed-html-meta"><span class="obs-embed-badge">HTML</span><span class="obs-embed-html-title" title="${escapeAttr(resolved.key)}">${escapeHtml(displayTitle)}</span></div><div class="obs-embed-html-actions"><a href="${escapeAttr(previewHref)}" class="obs-embed-action is-primary" data-html-key="${escapeAttr(resolved.key)}">全屏预览</a><a href="${escapeAttr(assetUrl)}" target="_blank" rel="noopener noreferrer" class="obs-embed-action">新标签页</a></div></div><iframe src="${escapeAttr(assetUrl)}" title="${escapeAttr(displayTitle)}" loading="lazy" sandbox="${HTML_IFRAME_SANDBOX}" referrerpolicy="no-referrer"${heightStyle}></iframe></div>`;
     }
 
     if (AUDIO_EXTENSIONS.has(resolved.ext)) {
@@ -387,6 +440,11 @@ function transformTextSegment(
       const headingSlug = rawHeading ? slugifyHeading(rawHeading) : "";
       const href = `?note=${encodeURIComponent(resolved.key)}${headingSlug ? `#${encodeURIComponent(headingSlug)}` : ""}`;
       return `<a href="${escapeAttr(href)}" class="obs-wikilink" data-note-key="${escapeAttr(resolved.key)}"${headingSlug ? ` data-note-heading="${escapeAttr(headingSlug)}"` : ""}>${escapeHtml(display)}</a>`;
+    }
+
+    if (isHtmlExtension(resolved.ext)) {
+      const previewHref = buildHtmlPreviewHref(resolved.key, currentNoteKey);
+      return `<a href="${escapeAttr(previewHref)}" class="obs-wikilink obs-html-link" data-html-key="${escapeAttr(resolved.key)}">${escapeHtml(display)}<span class="obs-html-badge" aria-hidden="true">HTML</span></a>`;
     }
 
     const assetUrl = `/api/asset?key=${encodeURIComponent(resolved.key)}`;
@@ -565,6 +623,11 @@ export function renderObsidianNote(
           return `<a href="${escapeAttr(noteHref)}" class="obs-wikilink" data-note-key="${escapeAttr(resolved.key)}"${headingSlug ? ` data-note-heading="${escapeAttr(headingSlug)}"` : ""}${titleAttr}>${innerHtml}</a>`;
         }
 
+        if (isHtmlExtension(resolved.ext)) {
+          const previewHref = buildHtmlPreviewHref(resolved.key, currentNoteKey);
+          return `<a href="${escapeAttr(previewHref)}" class="obs-wikilink obs-html-link" data-html-key="${escapeAttr(resolved.key)}"${titleAttr}>${innerHtml}<span class="obs-html-badge" aria-hidden="true">HTML</span></a>`;
+        }
+
         const assetUrl = `/api/asset?key=${encodeURIComponent(resolved.key)}`;
         return `<a href="${escapeAttr(assetUrl)}" target="_blank" rel="noopener noreferrer" class="obs-wikilink"${titleAttr}>${innerHtml}</a>`;
       },
@@ -611,6 +674,7 @@ export function renderObsidianNote(
       "data-callout",
       "data-note-key",
       "data-note-heading",
+      "data-html-key",
       "data-copy-code",
       "data-lightbox-src",
       "loading",
@@ -618,6 +682,9 @@ export function renderObsidianNote(
       "target",
       "rel",
       "aria-label",
+      "aria-hidden",
+      "sandbox",
+      "referrerpolicy",
       "style",
     ],
   });

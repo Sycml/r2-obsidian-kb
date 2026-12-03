@@ -50,6 +50,12 @@ describe("worker/r2 utilities", () => {
     expect(inferContentType("images/pic.png")).toBe("image/png");
     expect(inferContentType("docs/guide.pdf")).toBe("application/pdf");
     expect(inferContentType("vector/arch.svg")).toBe("image/svg+xml");
+    expect(inferContentType("demos/chart.html")).toBe("text/html; charset=utf-8");
+    expect(inferContentType("demos/legacy.htm")).toBe("text/html; charset=utf-8");
+    expect(inferContentType("demos/chart.html", "text/html")).toBe("text/html; charset=utf-8");
+    expect(inferContentType("demos/chart.html", "application/octet-stream")).toBe(
+      "text/html; charset=utf-8"
+    );
     expect(inferContentType("custom.png", "image/webp")).toBe("image/webp");
     expect(inferContentType("custom.png", "application/octet-stream")).toBe("image/png");
   });
