@@ -239,5 +239,42 @@ updated: 2026-11-25
     expect(parsed.html).not.toContain("allow-same-origin");
     expect(parsed.html).not.toContain("allow-top-navigation");
   });
+
+  it("renders standard Markdown ![](path.html) embeds as sandboxed HTML preview cards", () => {
+    const vaultFiles: VaultFileEntry[] = [
+      ...mockFiles,
+      {
+        key: "算法/support/leetcode_72_dp.html",
+        name: "leetcode_72_dp.html",
+        basename: "leetcode_72_dp",
+        ext: "html",
+        size: 8192,
+        etag: "dp-1",
+        uploaded: "2026-12-03T00:00:00Z",
+        isNote: false,
+      },
+    ];
+
+    const md = [
+      "网页演示：![](support/leetcode_72_dp.html)",
+      "![编辑距离 DP 演示](support/leetcode_72_dp.html)",
+      "![600](support/leetcode_72_dp.html)",
+      "![](support/missing_demo.html)",
+    ].join("\n\n");
+
+    const parsed = renderObsidianNote(md, "算法/编辑距离.md", vaultFiles);
+
+    expect(parsed.html).not.toContain("<img");
+    expect(parsed.html).toContain('class="obs-embed obs-embed-html"');
+    expect(parsed.html).toContain('data-html-key="算法/support/leetcode_72_dp.html"');
+    expect(parsed.html).toContain("leetcode_72_dp.html");
+    expect(parsed.html).toContain("编辑距离 DP 演示");
+    expect(parsed.html).toContain("height:600px");
+    expect(parsed.html).toContain(
+      'src="/api/asset?key=%E7%AE%97%E6%B3%95%2Fsupport%2Fleetcode_72_dp.html"'
+    );
+    expect(parsed.html).toContain('class="obs-embed-missing"');
+    expect(parsed.html).toContain("未找到附件：support/missing_demo.html");
+  });
 });
 
