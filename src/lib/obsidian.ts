@@ -358,6 +358,19 @@ function parseHtmlEmbedOptions(aliasPart?: string): { title?: string; height?: n
   return { title: trimmed };
 }
 
+function renderHtmlEmbedCard(
+  resolved: VaultFileEntry,
+  currentNoteKey: string,
+  aliasPart?: string
+): string {
+  const { title, height } = parseHtmlEmbedOptions(aliasPart);
+  const displayTitle = title || resolved.name;
+  const assetUrl = `/api/asset?key=${encodeURIComponent(resolved.key)}`;
+  const previewHref = buildHtmlPreviewHref(resolved.key, currentNoteKey);
+  const heightStyle = height ? ` style="height:${height}px"` : "";
+  return `<div class="obs-embed obs-embed-html"><div class="obs-embed-html-bar"><div class="obs-embed-html-meta"><span class="obs-embed-badge">HTML</span><span class="obs-embed-html-title" title="${escapeAttr(resolved.key)}">${escapeHtml(displayTitle)}</span></div><div class="obs-embed-html-actions"><a href="${escapeAttr(previewHref)}" class="obs-embed-action is-primary" data-html-key="${escapeAttr(resolved.key)}">全屏预览</a><a href="${escapeAttr(assetUrl)}" target="_blank" rel="noopener noreferrer" class="obs-embed-action">新标签页</a></div></div><iframe src="${escapeAttr(assetUrl)}" title="${escapeAttr(displayTitle)}" loading="lazy" sandbox="${HTML_IFRAME_SANDBOX}" referrerpolicy="no-referrer"${heightStyle}></iframe></div>`;
+}
+
 function transformTextSegment(
   segment: string,
   currentNoteKey: string,
@@ -388,11 +401,7 @@ function transformTextSegment(
     }
 
     if (isHtmlExtension(resolved.ext)) {
-      const { title, height } = parseHtmlEmbedOptions(aliasPart);
-      const displayTitle = title || resolved.name;
-      const previewHref = buildHtmlPreviewHref(resolved.key, currentNoteKey);
-      const heightStyle = height ? ` style="height:${height}px"` : "";
-      return `<div class="obs-embed obs-embed-html"><div class="obs-embed-html-bar"><div class="obs-embed-html-meta"><span class="obs-embed-badge">HTML</span><span class="obs-embed-html-title" title="${escapeAttr(resolved.key)}">${escapeHtml(displayTitle)}</span></div><div class="obs-embed-html-actions"><a href="${escapeAttr(previewHref)}" class="obs-embed-action is-primary" data-html-key="${escapeAttr(resolved.key)}">全屏预览</a><a href="${escapeAttr(assetUrl)}" target="_blank" rel="noopener noreferrer" class="obs-embed-action">新标签页</a></div></div><iframe src="${escapeAttr(assetUrl)}" title="${escapeAttr(displayTitle)}" loading="lazy" sandbox="${HTML_IFRAME_SANDBOX}" referrerpolicy="no-referrer"${heightStyle}></iframe></div>`;
+      return renderHtmlEmbedCard(resolved, currentNoteKey, aliasPart);
     }
 
     if (AUDIO_EXTENSIONS.has(resolved.ext)) {
@@ -556,16 +565,27 @@ export function renderObsidianNote(
       },
 
       image({ href, title, text }) {
-        let finalSrc = href || "";
+        const trimmedHref = (href || "").trim();
+        let finalSrc = trimmedHref;
         const isExternal =
-          /^https?:\/\//i.test(finalSrc) ||
-          finalSrc.startsWith("data:") ||
-          finalSrc.startsWith("/api/asset?");
+          /^https?:\/\//i.test(trimmedHref) ||
+          trimmedHref.startsWith("data:") ||
+          trimmedHref.startsWith("/api/asset?");
 
-        if (!isExternal && finalSrc) {
-          const resolved = resolveVaultTarget(finalSrc, currentNoteKey, index, false);
+        if (!isExternal && trimmedHref) {
+          const hashIdx = trimmedHref.indexOf("#");
+          const rawTarget = (hashIdx >= 0 ? trimmedHref.slice(0, hashIdx) : trimmedHref).trim();
+          const resolved = rawTarget
+            ? resolveVaultTarget(rawTarget, currentNoteKey, index, false)
+            : null;
           if (resolved) {
+            if (isHtmlExtension(resolved.ext)) {
+              return renderHtmlEmbedCard(resolved, currentNoteKey, text || title || undefined);
+            }
             finalSrc = `/api/asset?key=${encodeURIComponent(resolved.key)}`;
+          } else if (/\.html?$/i.test(rawTarget)) {
+            const decodedTarget = safeDecodeURIComponent(rawTarget);
+            return `<span class="obs-embed-missing">未找到附件：${escapeHtml(decodedTarget)}</span>`;
           }
         }
 
