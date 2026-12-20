@@ -1,7 +1,9 @@
-import { Marked } from "marked";
+import { Marked, type Token } from "marked";
 import DOMPurify from "dompurify";
 import hljs from "highlight.js/lib/common";
 import yaml from "js-yaml";
+import katex from "katex";
+import "katex/contrib/mhchem";
 import type {
   FrontmatterData,
   ParsedObsidianNote,
@@ -482,8 +484,258 @@ function transformTextSegment(
   return out;
 }
 
+function isEscaped(text: string, index: number): boolean {
+  let backslashes = 0;
+  for (let i = index - 1; i >= 0 && text[i] === "\\"; i--) {
+    backslashes++;
+  }
+  return backslashes % 2 === 1;
+}
+
+function findClosingDoubleDollar(text: string, start: number): number {
+  for (let i = start; i < text.length - 1; i++) {
+    if (text[i] === "$" && text[i + 1] === "$" && !isEscaped(text, i)) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function findClosingSingleDollar(text: string, start: number): number {
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "\n" || ch === "\r") {
+      return -1;
+    }
+    if (ch === "$" && !isEscaped(text, i)) {
+      const prev = text[i - 1];
+      const next = text[i + 1];
+      if (prev && !/[ \t]/.test(prev) && next !== "$" && !(next && /[0-9]/.test(next))) {
+        return i;
+      }
+    }
+  }
+  return -1;
+}
+
+function renderMathExpression(
+  tex: string,
+  displayMode: boolean,
+  inlineContainer = false
+): string {
+  const trimmed = tex.trim();
+  if (!trimmed) return "";
+
+  const rendered = katex.renderToString(trimmed, {
+    displayMode,
+    throwOnError: false,
+    strict: "ignore",
+    trust: false,
+    output: "htmlAndMathml",
+  });
+
+  if (displayMode) {
+    const tag = inlineContainer ? "span" : "div";
+    const suffix = inlineContainer ? "" : "\n";
+    return `<${tag} class="obs-math obs-math-display" data-math-display="true">${rendered}</${tag}>${suffix}`;
+  }
+
+  return `<span class="obs-math obs-math-inline">${rendered}</span>`;
+}
+
+export function detectMermaidDiagramLabel(source: string): string {
+  const lines = source.split(/\r?\n/);
+  let inFrontmatter = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) continue;
+    if (i === 0 && trimmed === "---") {
+      inFrontmatter = true;
+      continue;
+    }
+    if (inFrontmatter) {
+      if (trimmed === "---") {
+        inFrontmatter = false;
+      }
+      continue;
+    }
+    if (trimmed.startsWith("%%")) continue;
+
+    const head = trimmed.toLowerCase();
+    if (/^(flowchart|graph)\b/.test(head)) return "流程图";
+    if (/^sequencediagram\b/.test(head)) return "时序图";
+    if (/^classdiagram\b/.test(head)) return "类图";
+    if (/^statediagram(?:-v2)?\b/.test(head)) return "状态图";
+    if (/^erdiagram\b/.test(head)) return "ER 图";
+    if (/^gantt\b/.test(head)) return "甘特图";
+    if (/^pie\b/.test(head)) return "饼图";
+    if (/^mindmap\b/.test(head)) return "思维导图";
+    if (/^timeline\b/.test(head)) return "时间线";
+    if (/^gitgraph\b/.test(head)) return "Git 图";
+    if (/^journey\b/.test(head)) return "用户旅程";
+    if (/^quadrantchart\b/.test(head)) return "象限图";
+    if (/^xychart(?:-beta)?\b/.test(head)) return "坐标图表";
+    if (/^architecture(?:-beta)?\b/.test(head)) return "架构图";
+    if (/^block(?:-beta)?\b/.test(head)) return "框图";
+    if (/^sankey(?:-beta)?\b/.test(head)) return "桑基图";
+    if (/^kanban\b/.test(head)) return "看板";
+    if (/^c4\w*\b/.test(head)) return "C4 架构图";
+    break;
+  }
+
+  return "流程图";
+}
+
+function renderMermaidBlock(source: string): string {
+  const trimmedSource = source.trim();
+  const diagramLabel = detectMermaidDiagramLabel(trimmedSource);
+
+  return [
+    `<div class="mermaid-block" data-mermaid-block="true" data-mermaid-view="diagram">`,
+    `<div class="mermaid-block-header">`,
+    `<div class="mermaid-block-meta"><span class="mermaid-badge">Mermaid</span><span class="mermaid-kind">${escapeHtml(diagramLabel)}</span></div>`,
+    `<div class="mermaid-block-actions">`,
+    `<button type="button" class="mermaid-action-btn" data-mermaid-toggle="true">源码</button>`,
+    `<button type="button" class="mermaid-action-btn" data-mermaid-zoom="true" disabled>放大</button>`,
+    `<button type="button" class="mermaid-action-btn" data-mermaid-copy="true">复制</button>`,
+    `</div>`,
+    `</div>`,
+    `<div class="mermaid-stage" data-mermaid-stage="true"><div class="mermaid-loading">正在渲染图表...</div></div>`,
+    `<pre class="mermaid-source" data-mermaid-source="true" hidden><code class="language-mermaid">${escapeHtml(trimmedSource)}</code></pre>`,
+    `</div>\n`,
+  ].join("");
+}
+
+function extractPlainTextFromTokens(tokens: Token[]): string {
+  const parts: string[] = [];
+
+  for (const token of tokens) {
+    const anyToken = token as Token & {
+      text?: string;
+      tokens?: Token[];
+    };
+
+    if (anyToken.type === "inlineMath" && typeof anyToken.text === "string") {
+      parts.push(anyToken.text);
+      continue;
+    }
+
+    if (Array.isArray(anyToken.tokens) && anyToken.tokens.length > 0) {
+      parts.push(extractPlainTextFromTokens(anyToken.tokens));
+      continue;
+    }
+
+    if (anyToken.type === "html" && typeof anyToken.text === "string") {
+      parts.push(anyToken.text.replace(/<[^>]+>/g, ""));
+      continue;
+    }
+
+    if (typeof anyToken.text === "string") {
+      parts.push(anyToken.text);
+    }
+  }
+
+  return parts.join("").replace(/\s+/g, " ").trim();
+}
+
+function splitProtectedInlineSegments(
+  text: string
+): Array<{ value: string; protected: boolean }> {
+  const segments: Array<{ value: string; protected: boolean }> = [];
+  let cursor = 0;
+  let i = 0;
+
+  const pushPlain = (end: number) => {
+    if (end > cursor) {
+      segments.push({ value: text.slice(cursor, end), protected: false });
+    }
+  };
+
+  while (i < text.length) {
+    const ch = text[i];
+
+    // 1. Inline code spans (`...`)
+    if (ch === "`") {
+      let tickEnd = i;
+      while (tickEnd < text.length && text[tickEnd] === "`") {
+        tickEnd++;
+      }
+      const tickLen = tickEnd - i;
+      let search = tickEnd;
+      let closeStart = -1;
+
+      while (search < text.length) {
+        if (text[search] === "\n" && text[search + 1] === "\n") {
+          break;
+        }
+        if (text[search] === "`") {
+          let runEnd = search;
+          while (runEnd < text.length && text[runEnd] === "`") {
+            runEnd++;
+          }
+          if (runEnd - search === tickLen) {
+            closeStart = search;
+            break;
+          }
+          search = runEnd;
+          continue;
+        }
+        search++;
+      }
+
+      if (closeStart >= 0) {
+        pushPlain(i);
+        const end = closeStart + tickLen;
+        segments.push({ value: text.slice(i, end), protected: true });
+        i = end;
+        cursor = end;
+        continue;
+      }
+
+      i = tickEnd;
+      continue;
+    }
+
+    // 2. Display math ($$...$$) and inline math ($...$)
+    if (ch === "$" && !isEscaped(text, i)) {
+      if (text[i + 1] === "$") {
+        const closeIdx = findClosingDoubleDollar(text, i + 2);
+        if (closeIdx > i + 2 && text.slice(i + 2, closeIdx).trim().length > 0) {
+          pushPlain(i);
+          const end = closeIdx + 2;
+          segments.push({ value: text.slice(i, end), protected: true });
+          i = end;
+          cursor = end;
+          continue;
+        }
+        i += 2;
+        continue;
+      }
+
+      if (i + 1 < text.length && !/\s/.test(text[i + 1])) {
+        const closeIdx = findClosingSingleDollar(text, i + 1);
+        if (closeIdx > i + 1) {
+          pushPlain(i);
+          const end = closeIdx + 1;
+          segments.push({ value: text.slice(i, end), protected: true });
+          i = end;
+          cursor = end;
+          continue;
+        }
+      }
+    }
+
+    i++;
+  }
+
+  pushPlain(text.length);
+  return segments;
+}
+
 /**
- * Applies Obsidian transformations while strictly skipping fenced code blocks and inline code spans.
+ * Applies Obsidian transformations while strictly skipping fenced code blocks,
+ * inline code spans, and LaTeX math expressions.
  */
 function preprocessObsidianMarkdown(
   markdown: string,
@@ -500,14 +752,12 @@ function preprocessObsidianMarkdown(
       // Odd indices are matched fenced code blocks
       if (idx % 2 === 1) return part;
 
-      // Split out inline code spans (`...`)
-      const inlineCodeRegex = /(`+[^`\n]+`+)/g;
-      const subParts = part.split(inlineCodeRegex);
-      return subParts
-        .map((sub, subIdx) => {
-          if (subIdx % 2 === 1) return sub;
-          return transformTextSegment(sub, currentNoteKey, index, inlineTags);
-        })
+      return splitProtectedInlineSegments(part)
+        .map((segment) =>
+          segment.protected
+            ? segment.value
+            : transformTextSegment(segment.value, currentNoteKey, index, inlineTags)
+        )
         .join("");
     })
     .join("");
@@ -534,10 +784,93 @@ export function renderObsidianNote(
   });
 
   marked.use({
+    extensions: [
+      {
+        name: "blockMath",
+        level: "block",
+        start(src: string) {
+          const match = src.match(/(?:^|\n)[ \t]{0,3}\$\$/);
+          if (!match || match.index === undefined) return undefined;
+          return match[0].startsWith("\n") ? match.index + 1 : match.index;
+        },
+        tokenizer(src: string) {
+          const leadMatch = src.match(/^[ \t]{0,3}\$\$/);
+          if (!leadMatch) return undefined;
+          const openEnd = leadMatch[0].length;
+          const closeIdx = findClosingDoubleDollar(src, openEnd);
+          if (closeIdx < 0) return undefined;
+
+          const afterClose = src.slice(closeIdx + 2);
+          const trailingMatch = afterClose.match(/^[ \t]*(?:\r?\n|$)/);
+          if (!trailingMatch) return undefined;
+
+          const content = src.slice(openEnd, closeIdx).trim();
+          if (!content) return undefined;
+
+          return {
+            type: "blockMath",
+            raw: src.slice(0, closeIdx + 2 + trailingMatch[0].length),
+            text: content,
+          };
+        },
+        renderer(token) {
+          return renderMathExpression(String(token.text ?? ""), true, false);
+        },
+      },
+      {
+        name: "inlineMath",
+        level: "inline",
+        start(src: string) {
+          const idx = src.indexOf("$");
+          return idx >= 0 ? idx : undefined;
+        },
+        tokenizer(src: string) {
+          if (src.startsWith("$$")) {
+            const closeIdx = findClosingDoubleDollar(src, 2);
+            if (closeIdx > 2) {
+              const content = src.slice(2, closeIdx).trim();
+              if (content) {
+                return {
+                  type: "inlineMath",
+                  raw: src.slice(0, closeIdx + 2),
+                  text: content,
+                  displayMode: true,
+                };
+              }
+            }
+            return undefined;
+          }
+
+          if (src.startsWith("$") && src.length >= 3 && !/\s/.test(src[1])) {
+            const closeIdx = findClosingSingleDollar(src, 1);
+            if (closeIdx > 1) {
+              const content = src.slice(1, closeIdx);
+              if (content) {
+                return {
+                  type: "inlineMath",
+                  raw: src.slice(0, closeIdx + 1),
+                  text: content,
+                  displayMode: false,
+                };
+              }
+            }
+          }
+
+          return undefined;
+        },
+        renderer(token) {
+          return renderMathExpression(
+            String(token.text ?? ""),
+            Boolean((token as { displayMode?: boolean }).displayMode),
+            true
+          );
+        },
+      },
+    ],
     renderer: {
       heading({ tokens, depth }) {
         const innerHtml = this.parser.parseInline(tokens);
-        const plainText = innerHtml.replace(/<[^>]+>/g, "").trim();
+        const plainText = extractPlainTextFromTokens(tokens) || innerHtml.replace(/<[^>]+>/g, "").trim();
         const baseSlug = slugifyHeading(plainText);
         const count = usedHeadingIds.get(baseSlug) || 0;
         usedHeadingIds.set(baseSlug, count + 1);
@@ -552,6 +885,15 @@ export function renderObsidianNote(
 
       code({ text, lang }) {
         const normalizedLang = (lang || "").trim().split(/\s+/)[0].toLowerCase();
+
+        if (normalizedLang === "mermaid") {
+          return renderMermaidBlock(text);
+        }
+
+        if (normalizedLang === "math") {
+          return renderMathExpression(text, true, false);
+        }
+
         let highlighted = "";
         let displayLang = normalizedLang || "text";
 
@@ -688,15 +1030,39 @@ export function renderObsidianNote(
   const rawHtml = marked.parse(preprocessed) as string;
 
   const cleanHtml = DOMPurify.sanitize(rawHtml, {
-    ADD_TAGS: ["details", "summary", "mark", "iframe", "figure", "figcaption", "audio", "video", "source"],
+    ADD_TAGS: [
+      "details",
+      "summary",
+      "mark",
+      "iframe",
+      "figure",
+      "figcaption",
+      "audio",
+      "video",
+      "source",
+      "semantics",
+      "annotation",
+    ],
     ADD_ATTR: [
       "open",
+      "hidden",
+      "disabled",
       "data-callout",
       "data-note-key",
       "data-note-heading",
       "data-html-key",
       "data-copy-code",
       "data-lightbox-src",
+      "data-math-display",
+      "data-mermaid-block",
+      "data-mermaid-view",
+      "data-mermaid-stage",
+      "data-mermaid-source",
+      "data-mermaid-toggle",
+      "data-mermaid-zoom",
+      "data-mermaid-copy",
+      "encoding",
+      "xmlns",
       "loading",
       "controls",
       "target",

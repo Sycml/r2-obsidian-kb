@@ -52,3 +52,51 @@ export async function fetchNote(bucket: R2Bucket, key: string) {
 也可以直接内嵌并在卡片顶部一键进入全屏预览：
 
 ![[r2-interactive-demo.html|440]]
+
+## 数学公式（LaTeX / KaTeX）
+
+支持行内公式，例如质能方程 $E = mc^2$、二次求根公式 $x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}$ 以及化学方程式 $\ce{2H2 + O2 -> 2H2O}$；同时金额表达如 $5 到 $10 不会被误识别。
+
+块级多行公式与矩阵：
+
+$$
+\begin{aligned}
+\mathcal{L}(\theta) &= -\frac{1}{N} \sum_{i=1}^{N} \log p_\theta(y_i \mid x_i) \\
+\mathbf{A} &= \begin{pmatrix}
+\cos\theta & -\sin\theta \\
+\sin\theta & \cos\theta
+\end{pmatrix}
+\end{aligned}
+$$
+
+> [!tip] Callout 内的欧拉恒等式
+> $$
+> e^{i\pi} + 1 = 0
+> $$
+
+## 流程图与图表（Mermaid）
+
+使用 `mermaid` 代码块即可自动渲染流程图、时序图、状态图、类图、ER 图等，支持跟随浅色/深色主题与自定义主题色、切换源码、一键复制与放大缩放：
+
+```mermaid
+flowchart TD
+    A[浏览器打开知识库] --> B{是否已通过鉴权?}
+    B -->|否| C[显示口令登录页]
+    C --> D[校验 HMAC Session Cookie]
+    D --> B
+    B -->|是| E[请求 Worker /api/note]
+    E --> F[从私有 R2 读取 Markdown]
+    F --> G[渲染 Obsidian 语法 / KaTeX / Mermaid]
+```
+
+```mermaid
+sequenceDiagram
+    participant U as 浏览器
+    participant W as Cloudflare Worker
+    participant R2 as 私有 R2 存储桶
+    U->>W: GET /api/note?key=Obsidian语法测试.md
+    W->>R2: bucket.get(key)
+    R2-->>W: Markdown 原文 + ETag
+    W-->>U: JSON 响应 (200 / 304)
+```
+

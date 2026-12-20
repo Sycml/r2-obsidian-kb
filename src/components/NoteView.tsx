@@ -1,5 +1,11 @@
-import { useEffect, useState, type MouseEvent } from "react";
-import { BookOpen, Clock, FileWarning, Flame, Loader2 } from "lucide-react";
+import { memo, useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
+import { BookOpen, Clock, FileWarning, Flame, Loader2, RotateCcw, X, ZoomIn, ZoomOut } from "lucide-react";
+import {
+  getMermaidThemeSignature,
+  readCurrentMermaidTheme,
+  renderMermaidBlocksInContainer,
+  type MermaidRenderTheme,
+} from "../lib/mermaid";
 import { formatDuration } from "../lib/readingStats";
 import type { NoteResponse, ParsedObsidianNote } from "../types";
 
@@ -18,6 +24,70 @@ interface NoteViewProps {
   onOpenHeatmap: () => void;
   onOpenSidebar?: () => void;
 }
+
+interface DiagramLightboxState {
+  svg: string;
+  label: string;
+}
+
+interface MarkdownBodyProps {
+  html: string;
+  onClick: (e: MouseEvent<HTMLDivElement>) => void;
+}
+
+const MarkdownBody = memo(function MarkdownBody({ html, onClick }: MarkdownBodyProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [mermaidTheme, setMermaidTheme] = useState<MermaidRenderTheme>(() =>
+    readCurrentMermaidTheme()
+  );
+
+  useEffect(() => {
+    if (typeof document === "undefined" || typeof MutationObserver === "undefined") {
+      return;
+    }
+
+    const root = document.documentElement;
+    const syncTheme = () => {
+      const next = readCurrentMermaidTheme();
+      setMermaidTheme((prev) =>
+        getMermaidThemeSignature(prev) === getMermaidThemeSignature(next) ? prev : next
+      );
+    };
+
+    syncTheme();
+    const observer = new MutationObserver(syncTheme);
+    observer.observe(root, {
+      attributes: true,
+      attributeFilter: ["data-theme", "data-accent"],
+    });
+
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    let cancelled = false;
+    void renderMermaidBlocksInContainer(container, {
+      theme: mermaidTheme,
+      isCancelled: () => cancelled,
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [html, mermaidTheme]);
+
+  return (
+    <div
+      ref={containerRef}
+      className="markdown-body"
+      onClick={onClick}
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
+});
 
 function formatDate(iso: string): string {
   try {
@@ -38,6 +108,10 @@ function getFileDisplayName(key: string): string {
   return filename.replace(/\.md$/i, "");
 }
 
+const MIN_DIAGRAM_ZOOM = 0.5;
+const MAX_DIAGRAM_ZOOM = 3;
+const DIAGRAM_ZOOM_STEP = 0.25;
+
 export function NoteView({
   activeNoteKey,
   note,
@@ -54,6 +128,8 @@ export function NoteView({
   onOpenSidebar,
 }: NoteViewProps) {
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+  const [diagramLightbox, setDiagramLightbox] = useState<DiagramLightboxState | null>(null);
+  const [diagramZoom, setDiagramZoom] = useState<number>(1);
 
   useEffect(() => {
     if (!lightboxSrc) return;
@@ -64,60 +140,135 @@ export function NoteView({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [lightboxSrc]);
 
-  const handleContentClick = async (e: MouseEvent<HTMLDivElement>) => {
-    const target = e.target as HTMLElement | null;
-    if (!target) return;
-
-    // 1. Copy code button
-    const copyBtn = target.closest<HTMLButtonElement>("[data-copy-code]");
-    if (copyBtn) {
-      const codeEl = copyBtn.closest(".code-block")?.querySelector("code");
-      if (codeEl && navigator.clipboard) {
-        try {
-          await navigator.clipboard.writeText(codeEl.textContent || "");
-          const old = copyBtn.textContent;
-          copyBtn.textContent = "已复制";
-          setTimeout(() => {
-            copyBtn.textContent = old || "复制";
-          }, 1500);
-        } catch {
-          // Clipboard permission denied
-        }
-      }
-      return;
-    }
-
-    // 2. Internal Obsidian wikilink navigation
-    const wikiLink = target.closest<HTMLAnchorElement>("a[data-note-key]");
-    if (wikiLink) {
-      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      e.preventDefault();
-      const targetKey = wikiLink.dataset.noteKey;
-      const targetHeading = wikiLink.dataset.noteHeading;
-      if (targetKey) {
-        onNavigateNote(targetKey, targetHeading);
-      }
-      return;
-    }
-
-    // 3. In-app HTML preview link navigation
-    const htmlLink = target.closest<HTMLAnchorElement>("a[data-html-key]");
-    if (htmlLink) {
-      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      const targetHtmlKey = htmlLink.dataset.htmlKey;
-      if (targetHtmlKey && onOpenHtmlPreview) {
+  useEffect(() => {
+    if (!diagramLightbox) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setDiagramLightbox(null);
+      } else if (e.key === "+" || e.key === "=") {
         e.preventDefault();
-        onOpenHtmlPreview(targetHtmlKey);
+        setDiagramZoom((z) => Math.min(MAX_DIAGRAM_ZOOM, Number((z + DIAGRAM_ZOOM_STEP).toFixed(2))));
+      } else if (e.key === "-") {
+        e.preventDefault();
+        setDiagramZoom((z) => Math.max(MIN_DIAGRAM_ZOOM, Number((z - DIAGRAM_ZOOM_STEP).toFixed(2))));
+      } else if (e.key === "0") {
+        e.preventDefault();
+        setDiagramZoom(1);
       }
-      return;
-    }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [diagramLightbox]);
 
-    // 4. Image click-to-zoom lightbox
-    const imgEl = target.closest<HTMLImageElement>("img[data-lightbox-src]");
-    if (imgEl && imgEl.dataset.lightboxSrc) {
-      setLightboxSrc(imgEl.dataset.lightboxSrc);
-    }
-  };
+  const handleContentClick = useCallback(
+    async (e: MouseEvent<HTMLDivElement>) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+
+      // 1. Copy code button
+      const copyBtn = target.closest<HTMLButtonElement>("[data-copy-code]");
+      if (copyBtn) {
+        const codeEl = copyBtn.closest(".code-block")?.querySelector("code");
+        if (codeEl && navigator.clipboard) {
+          try {
+            await navigator.clipboard.writeText(codeEl.textContent || "");
+            const old = copyBtn.textContent;
+            copyBtn.textContent = "已复制";
+            setTimeout(() => {
+              copyBtn.textContent = old || "复制";
+            }, 1500);
+          } catch {
+            // Clipboard permission denied
+          }
+        }
+        return;
+      }
+
+      // 2. Mermaid diagram toolbar actions (copy / toggle source / zoom)
+      const mermaidCopyBtn = target.closest<HTMLButtonElement>("[data-mermaid-copy]");
+      if (mermaidCopyBtn) {
+        const block = mermaidCopyBtn.closest<HTMLElement>('[data-mermaid-block="true"]');
+        const codeEl = block?.querySelector<HTMLElement>('[data-mermaid-source="true"] code');
+        if (codeEl && navigator.clipboard) {
+          try {
+            await navigator.clipboard.writeText(codeEl.textContent || "");
+            const old = mermaidCopyBtn.textContent;
+            mermaidCopyBtn.textContent = "已复制";
+            setTimeout(() => {
+              mermaidCopyBtn.textContent = old || "复制";
+            }, 1500);
+          } catch {
+            // Clipboard permission denied
+          }
+        }
+        return;
+      }
+
+      const mermaidToggleBtn = target.closest<HTMLButtonElement>("[data-mermaid-toggle]");
+      if (mermaidToggleBtn) {
+        const block = mermaidToggleBtn.closest<HTMLElement>('[data-mermaid-block="true"]');
+        const stageEl = block?.querySelector<HTMLElement>('[data-mermaid-stage="true"]');
+        const sourceEl = block?.querySelector<HTMLElement>('[data-mermaid-source="true"]');
+        if (block && stageEl && sourceEl) {
+          const nextIsSource = block.dataset.mermaidView !== "source";
+          block.dataset.mermaidView = nextIsSource ? "source" : "diagram";
+          if (block.dataset.mermaidState === "error") {
+            stageEl.hidden = false;
+            sourceEl.hidden = !nextIsSource;
+          } else {
+            stageEl.hidden = nextIsSource;
+            sourceEl.hidden = !nextIsSource;
+          }
+          mermaidToggleBtn.textContent = nextIsSource ? "图表" : "源码";
+        }
+        return;
+      }
+
+      const mermaidZoomBtn = target.closest<HTMLButtonElement>("[data-mermaid-zoom]");
+      if (mermaidZoomBtn && !mermaidZoomBtn.disabled) {
+        const block = mermaidZoomBtn.closest<HTMLElement>('[data-mermaid-block="true"]');
+        const svgEl = block?.querySelector<SVGSVGElement>('[data-mermaid-stage="true"] svg');
+        const label = block?.querySelector<HTMLElement>(".mermaid-kind")?.textContent?.trim() || "流程图";
+        if (svgEl) {
+          setDiagramZoom(1);
+          setDiagramLightbox({ svg: svgEl.outerHTML, label });
+        }
+        return;
+      }
+
+      // 3. Internal Obsidian wikilink navigation
+      const wikiLink = target.closest<HTMLAnchorElement>("a[data-note-key]");
+      if (wikiLink) {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        const targetKey = wikiLink.dataset.noteKey;
+        const targetHeading = wikiLink.dataset.noteHeading;
+        if (targetKey) {
+          onNavigateNote(targetKey, targetHeading);
+        }
+        return;
+      }
+
+      // 4. In-app HTML preview link navigation
+      const htmlLink = target.closest<HTMLAnchorElement>("a[data-html-key]");
+      if (htmlLink) {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        const targetHtmlKey = htmlLink.dataset.htmlKey;
+        if (targetHtmlKey && onOpenHtmlPreview) {
+          e.preventDefault();
+          onOpenHtmlPreview(targetHtmlKey);
+        }
+        return;
+      }
+
+      // 5. Image click-to-zoom lightbox
+      const imgEl = target.closest<HTMLImageElement>("img[data-lightbox-src]");
+      if (imgEl && imgEl.dataset.lightboxSrc) {
+        setLightboxSrc(imgEl.dataset.lightboxSrc);
+      }
+    },
+    [onNavigateNote, onOpenHtmlPreview]
+  );
 
   const isWaitingForNewNote = Boolean(
     activeNoteKey && !error && (!note || !parsed || note.key !== activeNoteKey)
@@ -305,11 +456,7 @@ export function NoteView({
         )}
       </header>
 
-      <div
-        className="markdown-body"
-        onClick={handleContentClick}
-        dangerouslySetInnerHTML={{ __html: parsed.html }}
-      />
+      <MarkdownBody html={parsed.html} onClick={handleContentClick} />
 
       {(prevNote || nextNote) && (
         <nav className="note-pager" aria-label="上下篇导航">
@@ -349,6 +496,81 @@ export function NoteView({
           onClick={() => setLightboxSrc(null)}
         >
           <img src={lightboxSrc} alt="放大预览" />
+        </div>
+      )}
+
+      {diagramLightbox && (
+        <div
+          className="lightbox mermaid-lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${diagramLightbox.label}放大预览`}
+          onClick={() => setDiagramLightbox(null)}
+        >
+          <div className="mermaid-lightbox-panel" onClick={(e) => e.stopPropagation()}>
+            <div className="mermaid-lightbox-bar">
+              <div className="mermaid-block-meta">
+                <span className="mermaid-badge">Mermaid</span>
+                <span className="mermaid-kind">{diagramLightbox.label}</span>
+              </div>
+              <div className="mermaid-lightbox-controls">
+                <button
+                  type="button"
+                  className="mermaid-lightbox-btn"
+                  onClick={() =>
+                    setDiagramZoom((z) =>
+                      Math.max(MIN_DIAGRAM_ZOOM, Number((z - DIAGRAM_ZOOM_STEP).toFixed(2)))
+                    )
+                  }
+                  disabled={diagramZoom <= MIN_DIAGRAM_ZOOM}
+                  aria-label="缩小图表"
+                  title="缩小 (-)"
+                >
+                  <ZoomOut size={15} />
+                </button>
+                <span className="mermaid-lightbox-scale">{Math.round(diagramZoom * 100)}%</span>
+                <button
+                  type="button"
+                  className="mermaid-lightbox-btn"
+                  onClick={() =>
+                    setDiagramZoom((z) =>
+                      Math.min(MAX_DIAGRAM_ZOOM, Number((z + DIAGRAM_ZOOM_STEP).toFixed(2)))
+                    )
+                  }
+                  disabled={diagramZoom >= MAX_DIAGRAM_ZOOM}
+                  aria-label="放大图表"
+                  title="放大 (+)"
+                >
+                  <ZoomIn size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="mermaid-lightbox-btn"
+                  onClick={() => setDiagramZoom(1)}
+                  aria-label="重置缩放"
+                  title="重置缩放 (0)"
+                >
+                  <RotateCcw size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="mermaid-lightbox-btn"
+                  onClick={() => setDiagramLightbox(null)}
+                  aria-label="关闭预览"
+                  title="关闭 (Esc)"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+            <div className="mermaid-lightbox-viewport">
+              <div
+                className="mermaid-lightbox-canvas"
+                style={{ width: `${Math.round(diagramZoom * 100)}%` }}
+                dangerouslySetInnerHTML={{ __html: diagramLightbox.svg }}
+              />
+            </div>
+          </div>
         </div>
       )}
     </article>
