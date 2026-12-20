@@ -276,5 +276,114 @@ updated: 2026-11-25
     expect(parsed.html).toContain('class="obs-embed-missing"');
     expect(parsed.html).toContain("未找到附件：support/missing_demo.html");
   });
+
+  it("renders inline, display, callout, and fenced math formulas with KaTeX", () => {
+    const md = [
+      "质能方程 $E = mc^2$ 与下标 $a_1 + a_2 = b^2$，以及化学式 $\\ce{H2O}$。",
+      "直接紧跟段落的块级公式：",
+      "$$",
+      "\\begin{aligned}",
+      "\\nabla \\cdot \\mathbf{E} &= \\frac{\\rho}{\\varepsilon_0} \\\\",
+      "\\nabla \\times \\mathbf{B} &= \\mu_0 \\mathbf{J}",
+      "\\end{aligned}",
+      "$$",
+      "$$\\int_0^1 x^2 \\, dx = \\frac{1}{3}$$",
+      "> [!tip] 欧拉恒等式",
+      "> $$",
+      "> e^{i\\pi} + 1 = 0",
+      "> $$",
+      "```math",
+      "\\sum_{k=1}^{n} k = \\frac{n(n+1)}{2}",
+      "```",
+    ].join("\n\n");
+
+    const parsed = renderObsidianNote(md, "欢迎使用.md", mockFiles);
+
+    expect(parsed.html).toContain('class="obs-math obs-math-inline"');
+    expect(parsed.html).toContain('class="obs-math obs-math-display"');
+    expect(parsed.html).toContain('class="katex"');
+    expect(parsed.html).toContain('class="katex-display"');
+    expect(parsed.html).not.toContain("<em>1 + a</em>");
+    expect(parsed.html).toContain('class="callout callout-tip"');
+    expect(parsed.html).toContain("欧拉恒等式");
+  });
+
+  it("preserves currency values, escaped dollars, code spans, and Obsidian syntax inside math", () => {
+    const md = [
+      "价格区间是 $5 到 $10，或者 $5-$10，单个转义 \\$100。",
+      "数学里的符号 $a == b$、$f[[x]]$ 不应被误解析为高亮或双链。",
+      "行内代码 `$x + y$` 与普通代码块：",
+      "```latex",
+      "$\\alpha + \\beta$",
+      "```",
+    ].join("\n\n");
+
+    const parsed = renderObsidianNote(md, "欢迎使用.md", mockFiles);
+
+    expect(parsed.html).toContain("价格区间是 $5 到 $10");
+    expect(parsed.html).toContain("$5-$10");
+    expect(parsed.html).toContain("$100");
+    expect(parsed.html).not.toContain("obs-mark");
+    expect(parsed.html).not.toContain("obs-wikilink");
+    expect(parsed.html).toContain("<code>$x + y$</code>");
+    expect(parsed.html).toContain('class="code-block"');
+    expect(parsed.html).toContain("language-latex");
+  });
+
+  it("keeps heading TOC text clean when headings contain inline math and blocks unsafe LaTeX links", () => {
+    const md = [
+      "## 时间复杂度 $O(n \\log n)$ 分析",
+      "",
+      "根号 $\\sqrt{x^2 + y^2}$、危险公式 $\\href{javascript:alert(1)}{click}$ 与错误公式 $\\frac{1}{$",
+    ].join("\n");
+
+    const parsed = renderObsidianNote(md, "欢迎使用.md", mockFiles);
+
+    expect(parsed.toc).toEqual([
+      {
+        id: "时间复杂度-on-log-n-分析",
+        text: "时间复杂度 O(n \\log n) 分析",
+        depth: 2,
+      },
+    ]);
+    expect(parsed.html).toContain("<svg");
+    expect(parsed.html).not.toMatch(/href\s*=\s*["']?javascript:/i);
+    expect(parsed.html).not.toContain('href="javascript:');
+    expect(parsed.html).toContain("katex-error");
+  });
+
+  it("renders Mermaid fenced code blocks as interactive diagram cards with detected types", () => {
+    const md = [
+      "```mermaid",
+      "flowchart TD",
+      "  A[开始] --> B{是否已登录?}",
+      "  B -->|是| C[读取 R2]",
+      "```",
+      "",
+      "```mermaid",
+      "sequenceDiagram",
+      "  Browser->>Worker: GET /api/note",
+      "  Worker-->>Browser: 200 OK",
+      "```",
+      "",
+      "> [!example] 折叠框内的状态图",
+      "> ```mermaid",
+      "> stateDiagram-v2",
+      ">   [*] --> Idle",
+      "> ```",
+    ].join("\n");
+
+    const parsed = renderObsidianNote(md, "欢迎使用.md", mockFiles);
+
+    expect(parsed.html).toContain('data-mermaid-block="true"');
+    expect(parsed.html).toContain('data-mermaid-toggle="true"');
+    expect(parsed.html).toContain('data-mermaid-zoom="true"');
+    expect(parsed.html).toContain('data-mermaid-copy="true"');
+    expect(parsed.html).toContain('<span class="mermaid-kind">流程图</span>');
+    expect(parsed.html).toContain('<span class="mermaid-kind">时序图</span>');
+    expect(parsed.html).toContain('<span class="mermaid-kind">状态图</span>');
+    expect(parsed.html).toContain("Browser-&gt;&gt;Worker: GET /api/note");
+  });
 });
+
 
